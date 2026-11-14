@@ -81,7 +81,10 @@ def render_chart(state: AgentState) -> dict:
     if ctype == "none" or not rows:
         print("[render_chart] nothing to plot")
         return {"chart_path": None}
-
+    MAX_POINTS = 30
+    if len(rows) > MAX_POINTS:
+        rows = rows[:MAX_POINTS]
+        spec = {**spec, "title": f"{spec.get('title', '')} (first {MAX_POINTS})"}
     x_col, y_col = spec.get("x"), spec.get("y")
     xs = [r.get(x_col) for r in rows]
     ys = [r.get(y_col) for r in rows]

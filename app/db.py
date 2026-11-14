@@ -9,8 +9,8 @@ import sqlite3
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "supply_chain.db")
 
 
-def get_connection() -> sqlite3.Connection:
-    return sqlite3.connect(DB_PATH)
+def get_connection():
+    return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
 
 
 def get_schema_text() -> str:
@@ -37,20 +37,19 @@ def get_schema_text() -> str:
     return "\n".join(lines)
 
 
-def run_query(sql: str):
-    """Run a read-only SQL query and return (column_names, rows).
+MAX_ROWS = 1000
 
-    Kept deliberately simple. The one guard rail: we only allow SELECT, so a
-    hallucinated DROP/DELETE from the LLM can't damage the database.
-    """
-    if not sql.lstrip().lower().startswith("select"):
+def run_query(sql: str):
+    """Run a read-only SQL query and return (column_names, rows, truncated)."""
+    if not sql.lstrip().lower().startswith(("select", "with")):
         raise ValueError("Only SELECT queries are allowed.")
     conn = get_connection()
     try:
         cur = conn.execute(sql)
         columns = [d[0] for d in cur.description]
-        rows = cur.fetchall()
-        return columns, rows
+        rows = cur.fetchmany(MAX_ROWS + 1)      # one extra tells us if there's more
+        truncated = len(rows) > MAX_ROWS
+        return columns, rows[:MAX_ROWS], truncated
     finally:
         conn.close()
 

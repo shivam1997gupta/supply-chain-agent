@@ -34,6 +34,8 @@ Return ONE SQL query that answers the question. Rules:
 - Follow the conventions in the reference knowledge when it applies
   (e.g. how a term is defined, or how a similar question was answered).
 - The query must be a SELECT.
+- Prefer aggregated results (GROUP BY, SUM, COUNT, TOP N with ORDER BY ... LIMIT)
+  over returning raw rows, unless the question asks for a list.
 """
 
 # Extra instruction appended when a previous attempt failed, so the model can fix it.
@@ -86,10 +88,12 @@ def generate_and_run(state: AgentState, max_attempts: int = 3) -> dict:
         sql = _generate_sql(state["question"], state["schema"], context, bad_sql, error)
         print(f"[sql] attempt {attempt}: {sql}")
         try:
-            columns, rows = run_query(sql)
+            columns, rows, truncated = run_query(sql)
             result = [dict(zip(columns, r)) for r in rows]
-            print(f"[sql] OK on attempt {attempt}: {len(result)} row(s)")
-            return {"sql": sql, "rows": result, "sql_attempts": attempt}
+            print(f"[sql] OK on attempt {attempt}: {len(result)} row(s)"
+                  + (" (truncated)" if truncated else ""))
+            return {"sql": sql, "rows": result, "rows_truncated": truncated,
+                    "sql_attempts": attempt}
         except Exception as e:
             error = str(e)
             bad_sql = sql
@@ -112,6 +116,7 @@ def write_sql(state: AgentState) -> dict:
 
 
 def run_sql(state: AgentState) -> dict:
-    columns, rows = run_query(state["sql"])
+    columns, rows, truncated = run_query(state["sql"])
     print(f"[run_sql] {len(rows)} row(s)")
-    return {"rows": [dict(zip(columns, r)) for r in rows]}
+    return {"rows": [dict(zip(columns, r)) for r in rows],
+            "rows_truncated": truncated}

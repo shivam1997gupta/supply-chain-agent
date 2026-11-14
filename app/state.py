@@ -33,3 +33,4 @@ class AgentState(TypedDict, total=False):
     chart_spec: Optional[dict]
     chart_path: Optional[str]
     answer: Optional[str]
+    rows_truncated: Optional[bool]

@@ -28,15 +28,20 @@ Rules:
 - Answer the question directly; don't describe the table or restate the SQL.
 """
 
+MAX_ROWS_FOR_LLM = 50
 
 def summarize(state: AgentState) -> dict:
     rows = state.get("rows") or []
+    sample = rows[:MAX_ROWS_FOR_LLM]
+    more = len(rows) > MAX_ROWS_FOR_LLM or state.get("rows_truncated")
+    note = (f"\nNote: only {len(sample)} rows are shown out of a larger result. "
+            "Say the answer is based on a partial view, and do not invent totals "
+            "for rows you were not given.") if more else ""
     llm = get_llm()
     messages = [
         SystemMessage(content=SUMMARIZE_PROMPT),
-        HumanMessage(
-            content=f"Question: {state['question']}\nRows: {rows}"
-        ),
+        HumanMessage(content=f"Question: {state['question']}\n"
+                             f"Rows ({len(rows)} returned): {sample}{note}"),
     ]
     answer = to_text(llm.invoke(messages).content).strip()
     print(f"[summarize] {answer}")
