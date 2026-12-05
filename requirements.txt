@@ -9,8 +9,11 @@ langchain-openai>=0.2
 langchain-anthropic>=0.3
 langchain-google-genai>=2
 
-# added in later sessions:
-# langgraph-checkpoint  # checkpointed state / memory
+# conversation memory: checkpointed state (InMemorySaver built in; SQLite for persistence)
+langgraph-checkpoint-sqlite>=3,<4
+
+# MCP server (SDK v2: FastMCP is now MCPServer)
+mcp>=2,<3
 fastapi>=0.110
 uvicorn>=0.29
 

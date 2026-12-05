@@ -48,6 +48,9 @@ the question's needs are met — so different questions run different sequences
 - **FastAPI service** — typed request/response schemas, auto-generated `/docs`, a `/chart` image endpoint.
 - **Dockerized** — model and seeded database baked into the image for reproducible, offline-capable startup; secrets injected at runtime.
 - **No-API-key mode** — a fake graph (`graph_fake.py`) runs the entire pipeline with zero LLM calls, for development and demos.
+- **Conversation memory** — LangGraph checkpointer keyed by `thread_id`: follow-up questions ("what about the North region?") see earlier turns; per-turn state is reset each question; a recursion limit caps every run.
+- **MCP server** — the SQL tool and the whole agent are exposed over the Model Context Protocol, so any MCP client (Claude Desktop, Cursor, other agents) can use them, with the same read-only guardrails.
+- **CI** — GitHub Actions runs the test suite (no API key needed) and builds + smoke-tests the Docker image on every push.
 
 ---
 
@@ -79,6 +82,46 @@ uvicorn app.api:api --reload            # http://localhost:8000/docs
 # no-key demo:  SCAI_FAKE=1 uvicorn app.api:api
 ```
 
+**Multi-turn conversations**
+```bash
+# first question returns a thread_id; send it back for follow-ups
+curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
+     -d '{"question": "revenue by region"}'
+curl -X POST localhost:8000/ask -H "Content-Type: application/json" \
+     -d '{"question": "what about only the North region?", "thread_id": "<id>"}'
+curl localhost:8000/history/<id>
+```
+Memory is in-process by default. Set `CHECKPOINT_DB=data/checkpoints.sqlite`
+to persist it across restarts (use Postgres when running several replicas).
+
+**Run as an MCP server**
+```bash
+python -m app.mcp_server                  # stdio (what desktop MCP clients launch)
+python -m app.mcp_server --http --port 8001   # Streamable HTTP at /mcp
+npx @modelcontextprotocol/inspector python -m app.mcp_server          # interactive MCP Inspector
+```
+Tools: `get_schema`, `run_sql` (read-only, capped), `ask_agent` (full graph,
+optional `thread_id`). Resource: `schema://supply-chain`.
+
+Example Claude Desktop config (`claude_desktop_config.json`):
+```json
+{
+  "mcpServers": {
+    "supply-chain": {
+      "command": "python",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "/path/to/supply-chain-agent"
+    }
+  }
+}
+```
+
+**Run the tests**
+```bash
+pip install -r requirements-dev.txt
+SCAI_FAKE=1 pytest -q
+```
+
 **Run in Docker**
 ```bash
 docker compose up --build               # http://localhost:8000/docs
@@ -106,7 +149,9 @@ app/
   state.py        shared AgentState (typed; uses a reducer for the loop)
   llm.py          provider-agnostic get_llm() factory
   db.py           SQLite helpers (schema introspection, read-only query)
-  api.py          FastAPI service
+  api.py          FastAPI service (thread-aware /ask, /history)
+  memory.py       checkpointer factory (in-memory or SQLite)
+  mcp_server.py   MCP server exposing the tools and the agent
   agents/
     supervisor.py  the orchestrator (routing loop + termination guardrails)
     text2sql.py    question -> SQL -> rows (RAG-augmented)
@@ -145,9 +190,11 @@ Dockerfile · docker-compose.yml · requirements.txt
 
 ## Roadmap
 
-- [ ] Conversation checkpointing (multi-turn follow-ups)
-- [ ] LangSmith evaluation harness (the few-shot bank doubles as the eval set)
-- [ ] MCP server interface
+- [x] Conversation checkpointing (multi-turn follow-ups)
+- [x] MCP server interface
+- [x] CI with GitHub Actions
+- [ ] Cloud deployment (GCP Cloud Run) with CD
+- [ ] LangSmith tracing + evaluation harness (the few-shot bank doubles as the eval set)
 - [ ] Postgres backend option (SQLite is used for portability)
 
 ---

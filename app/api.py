@@ -7,7 +7,9 @@ supply-chain agent a question and get structured JSON back.
 
 Endpoints:
   GET  /health        -> liveness check
-  POST /ask  {question}-> runs the graph, returns answer + sql + chart info
+  POST /ask  {question, thread_id?} -> runs the graph, returns answer + sql +
+                        chart info + thread_id (pass it back for follow-ups)
+  GET  /history/{thread_id}         -> the conversation memory for a thread
   GET  /chart         -> returns the most recently rendered chart image
 
 Run the server:
@@ -21,6 +23,7 @@ Set SCAI_FAKE=1 to run against the no-LLM fake graph (handy for demos):
 """
 
 import os
+import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
@@ -29,9 +32,10 @@ from pydantic import BaseModel
 
 # Pick which graph to serve: real (LLM) or fake (no key). One switch, whole app.
 if os.getenv("SCAI_FAKE") == "1":
-    from app.graph_fake import app as graph_app
+    from app.graph_fake import app as graph_app, run_config
 else:
-    from app.graph import app as graph_app
+    from app.graph import app as graph_app, run_config
+from app.state import new_turn
 
 
 @asynccontextmanager
@@ -51,9 +55,12 @@ api = FastAPI(title="Supply Chain Agent API", version="1.0", lifespan=lifespan)
 
 class AskRequest(BaseModel):
     question: str
+    # Omit for a new conversation; send back the returned id for follow-ups.
+    thread_id: str | None = None
 
 
 class AskResponse(BaseModel):
+    thread_id: str
     question: str
     answer: str | None = None
     sql: str | None = None
@@ -70,9 +77,10 @@ def health():
 def ask(req: AskRequest):
     if not req.question.strip():
         raise HTTPException(status_code=400, detail="question must not be empty")
-    # run the whole agent graph on the question
+    thread_id = req.thread_id or str(uuid.uuid4())
+    # run the whole agent graph on the question, inside this conversation thread
     try:
-        result = graph_app.invoke({"question": req.question, "completed": []})
+        result = graph_app.invoke(new_turn(req.question), run_config(thread_id))
     except Exception as e:
         # Transient errors are retried inside the graph (see RetryPolicy); if we
         # still land here the failure is real. Return a clean 503 instead of a
@@ -86,12 +94,22 @@ def ask(req: AskRequest):
             )
         raise HTTPException(status_code=500, detail=f"agent error: {e}")
     return AskResponse(
+        thread_id=thread_id,
         question=result["question"],
         answer=result.get("answer"),
         sql=result.get("sql"),
         chart_path=result.get("chart_path"),
         workers_used=result.get("completed", []),
     )
+
+
+@api.get("/history/{thread_id}")
+def history(thread_id: str):
+    snapshot = graph_app.get_state(run_config(thread_id))
+    turns = (snapshot.values or {}).get("history", [])
+    if not turns:
+        raise HTTPException(status_code=404, detail="unknown thread_id")
+    return {"thread_id": thread_id, "turns": turns}
 
 
 @api.get("/chart")

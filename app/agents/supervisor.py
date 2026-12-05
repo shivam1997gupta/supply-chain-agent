@@ -21,7 +21,7 @@ Workers:
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.llm import get_llm, to_text
-from app.state import AgentState
+from app.state import AgentState, record_turn
 
 CHOICES = ["sql", "visualize", "summarize", "finish"]
 
@@ -94,4 +94,7 @@ def supervise(state: AgentState) -> dict:
 
     nxt = "FINISH" if decision == "finish" else decision
     print(f"[supervisor] done={completed}  ->  next={nxt}   (model said: {said!r})")
+    if nxt == "FINISH":
+        # turn complete: save a compact record into conversation memory
+        return {"next": nxt, "history": record_turn(state)}
     return {"next": nxt}

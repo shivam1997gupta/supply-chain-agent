@@ -9,8 +9,11 @@ WORKDIR /app
 
 # 1. Install Python deps FIRST (this layer is cached and only rebuilds when
 #    requirements.txt changes — keeps rebuilds fast while you edit code).
+#    CPU-only torch first: the default wheel bundles CUDA (~2GB+) we don't need,
+#    which would bloat the image and slow every deploy.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir -r requirements.txt
 
 # 2. Bake the embedding model INTO the image (~80MB downloaded once, at build
 #    time). Without this, every fresh container would download it on first use.

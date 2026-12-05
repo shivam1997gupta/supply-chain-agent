@@ -22,7 +22,8 @@ from langgraph.graph import START, END, StateGraph
 from app.agents.text2sql import run_sql
 from app.agents.visualize import render_chart
 from app.db import get_schema_text
-from app.state import AgentState
+from app.memory import get_checkpointer
+from app.state import AgentState, new_turn, record_turn
 
 
 # --- deterministic supervisor (keyword planner) ---------------------------
@@ -45,6 +46,8 @@ def supervise_fake(state: AgentState) -> dict:
     else:
         nxt = "FINISH"
     print(f"[supervise_fake] done={completed}  ->  next={nxt}")
+    if nxt == "FINISH":
+        return {"next": nxt, "history": record_turn(state)}
     return {"next": nxt}
 
 
@@ -79,7 +82,7 @@ def route_from_supervisor(state: AgentState) -> str:
     return state["next"]
 
 
-def build_graph():
+def build_graph(checkpointer=None):
     graph = StateGraph(AgentState)
     graph.add_node("supervisor", supervise_fake)
     graph.add_node("sql_agent", sql_agent)
@@ -94,16 +97,22 @@ def build_graph():
     graph.add_edge("sql_agent", "supervisor")
     graph.add_edge("viz_agent", "supervisor")
     graph.add_edge("summarize_agent", "supervisor")
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
 
 
-app = build_graph()
+app = build_graph(checkpointer=get_checkpointer())
+
+RECURSION_LIMIT = 12
+
+
+def run_config(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id}, "recursion_limit": RECURSION_LIMIT}
 
 
 if __name__ == "__main__":
     q = sys.argv[1] if len(sys.argv) > 1 else \
         "Show total revenue by region and tell me which region is highest."
-    result = app.invoke({"question": q, "completed": []})
+    result = app.invoke(new_turn(q), run_config("cli"))
     print("\n--- final state ---")
     print("workers used:", result.get("completed"))
     print("answer:", result.get("answer"))

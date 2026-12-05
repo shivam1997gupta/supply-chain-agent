@@ -1,0 +1,45 @@
+# CI: on every push / pull request, run the test suite and check the Docker image builds.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      SCAI_FAKE: "1"          # tests use the no-LLM fake graph: no API key needed
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies (CPU-only torch keeps this fast)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Seed the database
+        run: python scripts/seed_db.py
+
+      - name: Run tests
+        run: pytest -q
+
+  docker:
+    needs: test               # only build the image if tests pass
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t supply-chain-agent:ci .
+      - name: Smoke-test the container (fake mode)
+        run: |
+          docker run -d -p 8000:8000 -e SCAI_FAKE=1 --name app supply-chain-agent:ci
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 2; done
+          curl -sf -X POST localhost:8000/ask -H "Content-Type: application/json" \
+               -d '{"question": "how many suppliers are there"}'

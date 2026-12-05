@@ -23,7 +23,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from app.db import run_query
 from app.llm import get_llm, to_text
 from app.rag.retriever import retrieve_context
-from app.state import AgentState
+from app.state import AgentState, format_history
 
 SYSTEM_PROMPT = """You are an expert data analyst who writes SQLite SQL.
 You are given a database schema, some retrieved reference knowledge (business
@@ -36,6 +36,9 @@ Return ONE SQL query that answers the question. Rules:
 - The query must be a SELECT.
 - Prefer aggregated results (GROUP BY, SUM, COUNT, TOP N with ORDER BY ... LIMIT)
   over returning raw rows, unless the question asks for a list.
+- If earlier conversation turns are given, use them to resolve follow-up
+  questions ("what about the North region?", "and last month?") into a full,
+  standalone query.
 """
 
 # Extra instruction appended when a previous attempt failed, so the model can fix it.
@@ -62,11 +65,14 @@ def _clean_sql(text: str) -> str:
     return text
 
 
-def _generate_sql(question, schema, context, bad_sql=None, error=None) -> str:
+def _generate_sql(question, schema, context, bad_sql=None, error=None,
+                  history="") -> str:
     """Ask the LLM for SQL. If bad_sql+error are given, ask it to REPAIR instead."""
     user = (f"Schema:\n{schema}\n\n"
-            f"Reference knowledge:\n{context}\n\n"
-            f"Question: {question}")
+            f"Reference knowledge:\n{context}\n\n")
+    if history:
+        user += f"Earlier in this conversation:\n{history}\n\n"
+    user += f"Question: {question}"
     if error:
         user += "\n" + REPAIR_TEMPLATE.format(bad_sql=bad_sql, error=error)
     llm = get_llm()
@@ -83,9 +89,11 @@ def generate_and_run(state: AgentState, max_attempts: int = 3) -> dict:
     context = retrieve_context(state["question"], k=4)
     print(f"[sql] retrieved context ({len(context.splitlines())} lines)")
 
+    history = format_history(state)
     bad_sql, error = None, None
     for attempt in range(1, max_attempts + 1):
-        sql = _generate_sql(state["question"], state["schema"], context, bad_sql, error)
+        sql = _generate_sql(state["question"], state["schema"], context, bad_sql, error,
+                            history=history)
         print(f"[sql] attempt {attempt}: {sql}")
         try:
             columns, rows, truncated = run_query(sql)

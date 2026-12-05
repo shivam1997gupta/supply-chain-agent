@@ -19,9 +19,6 @@ reused for every query (building them per-question would be wasteful).
 Run:  python -m app.rag.retriever      # demo: prints what gets retrieved
 """
 
-import faiss
-from sentence_transformers import SentenceTransformer
-
 from app.rag.corpus import build_documents
 
 MODEL_NAME = "all-MiniLM-L6-v2"  # small, fast, 384-dim; great for short text
@@ -29,6 +26,12 @@ MODEL_NAME = "all-MiniLM-L6-v2"  # small, fast, 384-dim; great for short text
 
 class Retriever:
     def __init__(self):
+        # Heavy imports are LAZY (inside __init__, not at module top): importing
+        # this module stays cheap, so the no-LLM fake mode, the MCP server and CI
+        # tests don't need torch / sentence-transformers installed at all.
+        import faiss
+        from sentence_transformers import SentenceTransformer
+
         self.docs = build_documents()
         self.model = SentenceTransformer(MODEL_NAME)
         # embed every doc's `text`; normalize so inner product == cosine similarity

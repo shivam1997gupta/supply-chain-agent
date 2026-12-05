@@ -31,7 +31,8 @@ from app.agents.summarize import summarize
 from app.agents.text2sql import generate_and_run
 from app.agents.visualize import plan_chart, render_chart
 from app.db import get_schema_text
-from app.state import AgentState
+from app.memory import get_checkpointer
+from app.state import AgentState, new_turn
 
 
 # --- retry policy for LLM nodes -------------------------------------------
@@ -100,7 +101,7 @@ def route_from_supervisor(state: AgentState) -> str:
     return state["next"]
 
 
-def build_graph():
+def build_graph(checkpointer=None):
     graph = StateGraph(AgentState)
     graph.add_node("supervisor", timed("supervisor", supervise), retry_policy=LLM_RETRY)
     graph.add_node("sql_agent", timed("sql_agent", sql_agent), retry_policy=LLM_RETRY)
@@ -122,17 +123,26 @@ def build_graph():
     graph.add_edge("sql_agent", "supervisor")
     graph.add_edge("viz_agent", "supervisor")
     graph.add_edge("summarize_agent", "supervisor")
-    return graph.compile()
+    # checkpointer = per-thread memory: state is saved after every step
+    return graph.compile(checkpointer=checkpointer)
 
 
-app = build_graph()
+app = build_graph(checkpointer=get_checkpointer())
+
+# Hard cap on graph steps per run: a second guarantee (besides the supervisor's
+# own guardrails) that a confused loop can never run forever or burn tokens.
+RECURSION_LIMIT = 12
+
+
+def run_config(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id}, "recursion_limit": RECURSION_LIMIT}
 
 
 if __name__ == "__main__":
     q = sys.argv[1] if len(sys.argv) > 1 else \
         "Show total revenue by region and tell me which region is highest."
     t0 = time.perf_counter()
-    result = app.invoke({"question": q, "completed": []})
+    result = app.invoke(new_turn(q), run_config("cli"))
     print(f"\n[time] TOTAL           {time.perf_counter() - t0:6.2f}s")
     print("\n--- final state ---")
     print("question:", result["question"])
